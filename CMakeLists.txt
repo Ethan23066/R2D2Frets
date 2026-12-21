@@ -5,13 +5,17 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 option(BUILD_HAILO "Activer l'inférence sur NPU Hailo-10H (AI HAT+ 2)" OFF)
+option(BUILD_ONNX  "Activer l'inférence ONNX Runtime" ON)
+
+if(BUILD_HAILO)
+    set(BUILD_ONNX OFF CACHE BOOL "" FORCE)
+endif()
 
 # Le jeu choisit exactement ce qu'il veut dans le moteur :
 set(BUILD_PY_BINDINGS OFF CACHE BOOL "" FORCE)
 set(BUILD_DEMO        OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING     OFF CACHE BOOL "" FORCE)
 set(BUILD_AUDIO       ON  CACHE BOOL "" FORCE)
-set(BUILD_ONNX        ON  CACHE BOOL "" FORCE)
 
 include(FetchContent)
 FetchContent_Declare(
