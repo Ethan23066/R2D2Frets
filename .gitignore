@@ -4,3 +4,5 @@ cmake-build-*/
 .vscode/
 *.r2d2chart
 *.har
+*.log
+test_model_uint8.onnx
