@@ -1,0 +1,6 @@
+build/
+cmake-build-*/
+.idea/
+.vscode/
+*.r2d2chart
+*.har
