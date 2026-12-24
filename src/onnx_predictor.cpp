@@ -35,8 +35,8 @@ uint32_t refine_note_ms(const MelSpectrogram& mel, uint32_t approx_ms) {
     if (std::abs(denom) <= 1e-5f) return approx_ms;
 
     float delta = std::clamp(0.5f * (ep - en) / denom, -0.5f, 0.5f);
-    int exact_ms = static_cast<int>(approx_ms) + static_cast<int>(std::round(delta * 10.0f));
-    return static_cast<uint32_t>(std::max(0, exact_ms));
+    int exact_ms = int(approx_ms) + int(std::round(delta * 10.0f));
+    return uint32_t(std::max(0, exact_ms));
 }
 
 void decode_probs_with_live_tester(
@@ -51,59 +51,66 @@ void decode_probs_with_live_tester(
     out_chart.audio_path = audio_path;
     out_chart.bpm = 120.0f;
 
-    constexpr uint32_t half_win = 25;
+    constexpr uint32_t half_win = 12;
     uint32_t last_global_ms = 0;
     uint8_t last_lane = 2;
     int direction = 1;
 
-    float cur_threshold = trainer.rel_threshold;
-    uint32_t cur_min_ms = trainer.min_interval_ms;
+    float cur_threshold = std::min(trainer.rel_threshold, 1.03f);
+    uint32_t cur_min_ms = std::min<uint32_t>(trainer.min_interval_ms, 185);
     bool tester_calibrated = false;
 
     for (uint32_t f = half_win; f + half_win < mel.num_frames; ++f) {
         uint32_t time_ms = f * 10;
         if (time_ms < last_global_ms + cur_min_ms) continue;
 
+        float e_prev = 0.0f, e_curr = 0.0f;
+        for (uint32_t m = 0; m < N_MELS; ++m) {
+            e_prev += mel.data[(f - 2) * N_MELS + m];
+            e_curr += mel.data[f * N_MELS + m];
+        }
+        float flux = (e_prev > 1e-4f) ? (e_curr / e_prev) : 1.0f;
+
         int best_lane = -1;
-        float best_ratio = 0.0f;
+        float best_score = 0.0f;
 
         for (uint32_t lane = 0; lane < N_LANES; ++lane) {
             float p_prev = full_probs[(f - 1) * N_LANES + lane];
             float p_curr = full_probs[f * N_LANES + lane];
             float p_next = full_probs[(f + 1) * N_LANES + lane];
-            if (p_curr <= p_prev || p_curr < p_next) continue;
+            if (p_curr < p_prev || p_curr < p_next) continue;
 
             float local_sum = 0.0f;
             for (uint32_t j = f - half_win; j <= f + half_win; ++j) {
                 local_sum += full_probs[j * N_LANES + lane];
             }
-            float local_avg = std::max(local_sum / static_cast<float>(2 * half_win + 1), 1e-4f);
-            float ratio = p_curr / local_avg;
+            float local_avg = std::max(local_sum / float(2 * half_win + 1), 1e-4f);
+            float score = (p_curr / local_avg) * std::clamp(flux, 0.95f, 1.25f);
 
-            if (ratio > cur_threshold && ratio > best_ratio) {
-                best_ratio = ratio;
-                best_lane = static_cast<int>(lane);
+            if (score > cur_threshold && score > best_score) {
+                best_score = score;
+                best_lane = int(lane);
             }
         }
 
         if (best_lane >= 0) {
-            uint8_t lane = static_cast<uint8_t>(best_lane);
-            if (lane == last_lane && (time_ms - last_global_ms) < 420) {
+            uint8_t lane = uint8_t(best_lane);
+            if (lane == last_lane && (time_ms - last_global_ms) < 380) {
                 if (last_lane == 4) direction = -1;
                 else if (last_lane == 0) direction = 1;
-                lane = static_cast<uint8_t>(static_cast<int>(last_lane) + direction);
+                lane = uint8_t(int(last_lane) + direction);
             }
 
             float p_peak = full_probs[f * N_LANES + best_lane];
-            float sustain_floor = p_peak * 0.88f;
+            float sustain_floor = p_peak * 0.92f;
             uint32_t end_f = f + 1;
-            while (end_f + 1 < mel.num_frames && (end_f - f) < 220 &&
+            while (end_f + 1 < mel.num_frames && (end_f - f) < 160 &&
                    full_probs[end_f * N_LANES + best_lane] >= sustain_floor) {
                 end_f++;
             }
 
             uint32_t raw_dur_ms = (end_f - f) * 10;
-            uint32_t duration_ms = (raw_dur_ms >= 300) ? raw_dur_ms : 0;
+            uint32_t duration_ms = (raw_dur_ms >= 360) ? raw_dur_ms : 0;
             uint32_t exact_ms = refine_note_ms(mel, time_ms);
 
             out_chart.notes.push_back(Note{
@@ -112,7 +119,7 @@ void decode_probs_with_live_tester(
                 .duration_ms = duration_ms
             });
 
-            last_global_ms = exact_ms + duration_ms;
+            last_global_ms = exact_ms + (duration_ms > 0 ? duration_ms / 2 : 0);
             last_lane = lane;
 
             if (!tester_calibrated && out_chart.notes.size() == 20) {
@@ -121,29 +128,29 @@ void decode_probs_with_live_tester(
                 std::vector<uint32_t> ioi;
                 for (size_t i = 1; i < 20; ++i) {
                     uint32_t dt = out_chart.notes[i].time_ms - out_chart.notes[i - 1].time_ms;
-                    if (dt >= 200 && dt <= 1200) ioi.push_back(dt);
+                    if (dt >= 160 && dt <= 1000) ioi.push_back(dt);
                 }
 
-                float bpm = 120.0f;
+                float bpm = 125.0f;
                 if (!ioi.empty()) {
                     std::sort(ioi.begin(), ioi.end());
                     uint32_t med_ms = ioi[ioi.size() / 2];
-                    bpm = 60000.0f / static_cast<float>(med_ms);
-                    while (bpm < 85.0f) bpm *= 2.0f;
+                    bpm = 60000.0f / float(med_ms);
+                    while (bpm < 90.0f) bpm *= 2.0f;
                     while (bpm > 175.0f) bpm *= 0.5f;
                 }
                 out_chart.bpm = bpm;
-                trainer.learned_scroll_speed = std::clamp(0.0115f * (bpm / 120.0f), 0.0085f, 0.0175f);
+                trainer.learned_scroll_speed = std::clamp(0.0115f * (bpm / 120.0f), 0.0090f, 0.0175f);
 
-                double span_sec = std::max(1.0, static_cast<double>(out_chart.notes[19].time_ms - out_chart.notes[0].time_ms) / 1000.0);
+                double span_sec = std::max(1.0, double(out_chart.notes[19].time_ms - out_chart.notes[0].time_ms) / 1000.0);
                 double nps_20 = 19.0 / span_sec;
 
-                if (nps_20 > 2.8) {
-                    cur_threshold = std::min(1.22f, cur_threshold + 0.02f);
-                    cur_min_ms = std::min<uint32_t>(340, cur_min_ms + 20);
-                } else if (nps_20 < 1.8) {
-                    cur_threshold = std::max(1.04f, cur_threshold - 0.02f);
-                    cur_min_ms = std::max<uint32_t>(210, cur_min_ms - 20);
+                if (nps_20 > 4.2) {
+                    cur_threshold = std::min(1.06f, cur_threshold + 0.01f);
+                    cur_min_ms = std::min<uint32_t>(210, cur_min_ms + 15);
+                } else if (nps_20 < 2.2) {
+                    cur_threshold = std::max(1.005f, cur_threshold - 0.01f);
+                    cur_min_ms = std::max<uint32_t>(155, cur_min_ms - 15);
                 }
 
                 trainer.rel_threshold = cur_threshold;
@@ -151,16 +158,17 @@ void decode_probs_with_live_tester(
                 trainer.songs_trained++;
                 trainer.save();
 
-                std::println("  [Testeur 20 notes] Tempo={:.1f} BPM ({:.2f} n/s) -> Suite: seuil={:.3f}, écart={}ms, vitesse={:.4f}",
+                std::println("  [Testeur 20 notes] Tempo={:.1f} BPM ({:.2f} n/s) -> Suite: seuil={:.3f}, ecart={}ms, vitesse={:.4f}",
                              bpm, nps_20, cur_threshold, cur_min_ms, trainer.learned_scroll_speed);
             }
         }
     }
 
+    // Tuiles spéciales Ralentissement (0.78x) sur les passages rapides
     uint32_t last_slowmo_ms = 0;
     for (size_t i = 0; i + 3 < out_chart.notes.size(); ++i) {
         uint32_t span_ms = out_chart.notes[i + 3].time_ms - out_chart.notes[i].time_ms;
-        if (span_ms < 980 && (out_chart.notes[i].time_ms - last_slowmo_ms) > 8000) {
+        if (span_ms < 1200 && (out_chart.notes[i].time_ms - last_slowmo_ms) > 8500) {
             out_chart.notes[i].is_slowmo = true;
             last_slowmo_ms = out_chart.notes[i].time_ms;
         }
@@ -219,7 +227,7 @@ bool generate_chart_auto(
         std::vector<float> full_probs;
         if (run_hailo_hef(hef_path, mel, full_probs)) {
             decode_probs_with_live_tester(audio_path, mel, full_probs, out_chart, trainer);
-            std::println("Chart générée via NPU Hailo-10H ({} notes)", out_chart.notes.size());
+            std::println("Chart generee via NPU Hailo-10H ({} notes)", out_chart.notes.size());
             return true;
         }
     }
@@ -241,48 +249,35 @@ bool generate_chart_auto(
             auto out_name = session.GetOutputNameAllocated(0, alloc);
             const char* in_names[]  = {in_name.get()};
             const char* out_names[] = {out_name.get()};
-
-            uint32_t num_windows = (mel.num_frames + WIN_FRAMES - 1) / WIN_FRAMES;
-            std::vector<int64_t> shape = {static_cast<int64_t>(num_windows), 1, N_MELS, WIN_FRAMES};
-            std::vector<float> batch_in(static_cast<size_t>(num_windows) * N_MELS * WIN_FRAMES, 0.0f);
-
-            for (uint32_t w = 0; w < num_windows; ++w) {
-                uint32_t start_f = w * WIN_FRAMES;
+            std::vector<int64_t> shape = {1, 1, N_MELS, WIN_FRAMES};
+            std::vector win_in(N_MELS * WIN_FRAMES, 0.0f);
+            std::vector full_probs(mel.num_frames * N_LANES, 0.0f);
+            auto mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+            for (uint32_t start_f = 0; start_f < mel.num_frames; start_f += WIN_FRAMES) {
+                std::fill(win_in.begin(), win_in.end(), 0.0f);
                 uint32_t valid = std::min(WIN_FRAMES, mel.num_frames - start_f);
-                size_t w_offset = static_cast<size_t>(w) * N_MELS * WIN_FRAMES;
                 for (uint32_t f = 0; f < valid; ++f) {
                     for (uint32_t m = 0; m < N_MELS; ++m) {
-                        batch_in[w_offset + m * WIN_FRAMES + f] = mel.data[(start_f + f) * N_MELS + m];
+                        win_in[m * WIN_FRAMES + f] = mel.data[(start_f + f) * N_MELS + m];
                     }
                 }
-            }
-
-            auto mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-            Ort::Value tensor = Ort::Value::CreateTensor<float>(mem, batch_in.data(), batch_in.size(), shape.data(), shape.size());
-            auto outputs = session.Run(Ort::RunOptions{nullptr}, in_names, &tensor, 1, out_names, 1);
-            const float* probs = outputs[0].GetTensorData<float>();
-
-            std::vector<float> full_probs(mel.num_frames * N_LANES, 0.0f);
-            for (uint32_t w = 0; w < num_windows; ++w) {
-                uint32_t start_f = w * WIN_FRAMES;
-                uint32_t valid = std::min(WIN_FRAMES, mel.num_frames - start_f);
-                size_t out_offset = static_cast<size_t>(w) * N_LANES * WIN_FRAMES;
+                Ort::Value tensor = Ort::Value::CreateTensor(mem, win_in.data(), win_in.size(), shape.data(), shape.size());
+                auto outputs = session.Run(Ort::RunOptions{nullptr}, in_names, &tensor, 1, out_names, 1);
+                const float* probs = outputs[0].GetTensorData<float>();
                 for (uint32_t lane = 0; lane < N_LANES; ++lane) {
                     for (uint32_t f = 0; f < valid; ++f) {
-                        full_probs[(start_f + f) * N_LANES + lane] = probs[out_offset + lane * WIN_FRAMES + f];
+                        full_probs[(start_f + f) * N_LANES + lane] = probs[lane * WIN_FRAMES + f];
                     }
                 }
             }
-
             decode_probs_with_live_tester(audio_path, mel, full_probs, out_chart, trainer);
             auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-            std::println("[ONNX Batch {}ms] {} notes générées", ms, out_chart.notes.size());
+            std::println("[ONNX {}ms] {} notes generees", ms, out_chart.notes.size());
             return true;
         } catch (const Ort::Exception& e) {
             std::println(stderr, "Erreur ONNX ({}), repli spectral...", e.what());
         }
     }
 #endif
-
     return generate_spectral_chart(audio_path, out_chart);
 }
