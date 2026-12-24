@@ -37,6 +37,11 @@ inline Mat4 mat4_rotate_x(float rad) {
     return m;
 }
 
+inline Mat4 mat4_rotate_z(float rad) {
+    float c = std::cos(rad), s = std::sin(rad);
+    return {{ c, s, 0, 0,  -s, c, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 }};
+}
+
 inline Mat4 mat4_perspective(float fov_rad, float aspect, float znear, float zfar) {
     float f = 1.0f / std::tan(fov_rad * 0.5f);
     Mat4 m{};

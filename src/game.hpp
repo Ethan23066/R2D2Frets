@@ -3,13 +3,11 @@
 #include <GLFW/glfw3.h>
 #include "chart.hpp"
 #include "renderer.hpp"
+#include "board_config.hpp"
 #include <array>
 #include <string>
 
-struct KeyBind {
-    int key = GLFW_KEY_UNKNOWN;
-    int scancode = 0;
-};
+using KeyBind = KeyBindCfg;
 
 class Game {
 public:
@@ -17,7 +15,7 @@ public:
     ~Game();
 
     bool init(int width, int height, const std::string& title);
-    void run(Chart& chart, const std::array<KeyBind, 5>& key_bindings);
+    void run(Chart& chart, const std::array<KeyBind, 5>& key_bindings, BoardConfig& cfg, bool is_reflex_test = false);
 
     GLFWwindow* window() const { return window_; }
     Renderer& renderer() { return renderer_; }
