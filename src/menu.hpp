@@ -1,19 +1,21 @@
 #pragma once
-#include "renderer.hpp"
-#include <GLFW/glfw3.h>
+#include "game.hpp"
 #include <array>
-
-struct KeyBind {
-    int key = GLFW_KEY_UNKNOWN;
-    int scancode = 0;
-};
+#include <filesystem>
+#include <vector>
 
 enum class MenuAction {
-    Play,
-    Quit
+    Quit,
+    Play
 };
 
 class StartMenu {
 public:
-    MenuAction run(GLFWwindow* window, Renderer& renderer, std::array<KeyBind, 5>& key_bindings);
+    MenuAction run(
+        GLFWwindow* window,
+        Renderer& renderer,
+        std::array<KeyBind, 5>& key_bindings,
+        const std::vector<std::filesystem::path>& songs,
+        size_t& selected_song_idx
+    );
 };

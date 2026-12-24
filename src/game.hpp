@@ -1,14 +1,21 @@
 #pragma once
+#include <glad/glad.h>
+#include <GLFW/glfw3.h>
 #include "chart.hpp"
 #include "renderer.hpp"
-#include "menu.hpp"
-#include <GLFW/glfw3.h>
 #include <array>
 #include <string>
 
+struct KeyBind {
+    int key = GLFW_KEY_UNKNOWN;
+    int scancode = 0;
+};
+
 class Game {
 public:
+    Game() = default;
     ~Game();
+
     bool init(int width, int height, const std::string& title);
     void run(Chart& chart, const std::array<KeyBind, 5>& key_bindings);
 
@@ -17,5 +24,5 @@ public:
 
 private:
     GLFWwindow* window_ = nullptr;
-    Renderer renderer_;
+    Renderer renderer_{};
 };
